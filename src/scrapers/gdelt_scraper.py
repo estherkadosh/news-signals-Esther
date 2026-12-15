@@ -6,20 +6,19 @@ one query per ticker per year, going back several years.
 saves each ticker to its own jsonl. incremental: appends only new links.
 """
 
-import requests
 import json
 import os
 import sys
 import time
-from io import StringIO
 from datetime import datetime
+from io import StringIO
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))  # make src/ importable
+from client import get
 from sp500 import get_tickers
 
 # 1- config
 API = "https://api.gdeltproject.org/api/v2/doc/doc"
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"}
 OUT_DIR = "raw_data/gdelt_news"  # output folder
 NAMES_CACHE = "raw_data/sp500_names.json"  # ticker -> company name
 RATE = 15.0  # gdelt asks 5s minimum - well above it to avoid ip blocks
@@ -38,11 +37,11 @@ def get_names():
 
     import pandas as pd
     url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
-    r = requests.get(url, headers={"User-Agent": "Esther Kadosh esther.kadosh@mail.huji.ac.il"})
+    r = get(url)
     r.raise_for_status()
     tbl = pd.read_html(StringIO(r.text))[0]
     names = {}
-    for sym, sec in zip(tbl["Symbol"], tbl["Security"]):
+    for sym, sec in zip(tbl["Symbol"], tbl["Security"], strict=True):
         names[str(sym).replace(".", "-")] = str(sec)
     json.dump(names, open(NAMES_CACHE, "w", encoding="utf-8"))
     return names
@@ -62,7 +61,7 @@ def fetch_year(name, year):
         "format": "json",
     }
     for wait in BACKOFF + [None]:
-        r = requests.get(API, params=params, headers=HEADERS, timeout=60)
+        r = get(API, params=params, timeout=60)
         if r.status_code == 429:  # blocked - wait longer, then retry
             if wait is None:
                 print("    gdelt still blocking, skipping this window")

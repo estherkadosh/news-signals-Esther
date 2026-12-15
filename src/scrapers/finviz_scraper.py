@@ -6,19 +6,19 @@ fills in each headline's date, and saves each ticker to its own jsonl file.
 resumable: tickers already downloaded are skipped.
 """
 
-import requests
 import json
 import os
 import sys
 import time
 from datetime import datetime
+
 from lxml import html
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))  # make src/ importable
+from client import get
 from sp500 import get_tickers
 
 # 1- config
-HEADERS = {"User-Agent": "Esther Kadosh esther.kadosh@mail.huji.ac.il"}  # polite identification
 OUT_DIR = "raw_data/finviz_news"  # output folder
 RATE = 1.0  # 1 sec between tickers - finviz is commercial, be gentle
 
@@ -30,7 +30,7 @@ def get_headlines(ticker):
     3-returns the rows as a list.
     """
     url = f"https://finviz.com/quote.ashx?t={ticker}"
-    r = requests.get(url, headers=HEADERS)
+    r = get(url)
     r.raise_for_status()
     tree = html.fromstring(r.text)
 

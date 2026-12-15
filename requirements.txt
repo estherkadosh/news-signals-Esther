@@ -1,5 +1,7 @@
-streamlit
-pandas
-numpy
-yfinance
-matplotlib
+streamlit==1.68.0
+pandas==3.1.2
+numpy==2.5.5
+yfinance==1.8.0
+matplotlib==3.11.2
+requests==2.34.2
+lxml==6.2.1

@@ -1,12 +1,11 @@
-﻿# ignore everything in raw_data by default
+# ignore everything in raw_data by default
 raw_data/*
 raw_data/*/
 
 # but allow the files the deployed app needs
 !raw_data/signals.csv
-!raw_data/sentiment.jsonl
-!raw_data/events.jsonl
-!raw_data/merged_slim.jsonl
+!raw_data/articles.csv.gz
+!raw_data/daily_spreads.csv
 !raw_data/stats.json
 !raw_data/momentum.json
 
@@ -14,3 +13,7 @@ raw_data/*/
 __pycache__/
 *.pyc
 .venv/
+venv/
+.env
+.pytest_cache/
+.ruff_cache/

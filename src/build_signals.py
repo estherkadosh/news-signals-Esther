@@ -1,64 +1,40 @@
-# 1- build_signals.py
+# build_signals.py
 """
 build_signals.py
-joins per-article sentiment + events into one signals table,
-then aggregates to per-ticker per-day: mean polarity, article count, event tags.
+aggregates per-article sentiment and event tags into one row per ticker per day.
 this table feeds the backtest and the app.
 """
 
-import json
-import pandas as pd
 import numpy as np
+import pandas as pd
 
-# 1- config
-SENT = "raw_data/sentiment.jsonl"  # per-article polarity
-EVENTS = "raw_data/events.jsonl"   # per-article event tags
-OUT = "raw_data/signals.csv"       # per-ticker per-day signals
+from core import SIGNALS, load_articles
 
-# 2- load jsonl
-def load(path):
-    """
-    reads a jsonl file into a dataframe.
-    """
-    return pd.DataFrame(json.loads(l) for l in open(path, encoding="utf-8"))
+# 1- source-quality weights
+WEIGHTS = {"yahoo": 3.0, "stockanalysis": 3.0, "nasdaq": 2.0, "finviz": 1.0, "edgar": 1.0, "gdelt": 1.0}
+
+
+# 2- one ticker-day
+def aggregate(g):
+    weights = g["source"].map(WEIGHTS).fillna(1.0) * (g["polarity"].abs() + 0.1)  # neutral articles count near zero
+    n_sources = g["source"].nunique()
+    events = sorted({e for tags in g["events"] for e in tags.split(",") if e})
+    return pd.Series({
+        "polarity": np.average(g["polarity"], weights=weights),
+        "n_articles": len(g),
+        "n_sources": n_sources,
+        "confidence": round(n_sources * (0.5 + g["polarity"].abs().mean()), 3),
+        "events": ",".join(events),
+    })
+
+
+def build(articles):
+    df = articles[articles["n_sents"] > 0]
+    return df.groupby(["ticker", "date"])[["source", "polarity", "events"]].apply(aggregate).reset_index()
+
 
 # final- run
-def main():
-    sent = load(SENT)
-    ev = load(EVENTS)
-
-    # join sentiment and events per article (same keys)
-    keys = ["ticker", "date", "source", "title"]
-    df = sent.merge(ev[keys + ["events"]], on=keys, how="left")
-    df = df[df["n_sents"] > 0]  # drop empty
-    df["events"] = df["events"].apply(lambda x: x if isinstance(x, list) else [])
-
-    # aggregate per ticker per day
-    weights = {"yahoo": 3.0, "stockanalysis": 3.0, "nasdaq": 2.0,
-               "finviz": 1.0, "edgar": 1.0,
-               "gdelt": 1.0,}  # edgar back to fair weight
-
-    def agg(g):
-        all_events = [e for lst in g["events"] for e in lst]
-        src_w = g["source"].map(weights).fillna(1.0)  # source-quality weight
-        strength_w = g["polarity"].abs() + 0.1  # neutral articles get near-zero weight
-        w = src_w * strength_w  # combine: trusted source AND decisive sentiment
-        wmean = np.average(g["polarity"], weights=w) if w.sum() else 0
-        n_sources = g["source"].nunique()
-        sharpness = g["polarity"].abs().mean()
-        confidence = n_sources * (0.5 + sharpness)
-        return pd.Series({
-            "polarity": wmean,
-            "n_articles": len(g),
-            "n_sources": n_sources,
-            "confidence": round(confidence, 3),
-            "events": ",".join(sorted(set(all_events))),
-        })
-
-    daily = df.groupby(["ticker", "date"]).apply(agg).reset_index()
-    daily.to_csv(OUT, index=False)
-    print(f"{len(daily)} ticker-days -> {OUT}")
-    print(daily.head(8).to_string(index=False))
-
 if __name__ == "__main__":
-    main()
+    daily = build(load_articles())
+    daily.to_csv(SIGNALS, index=False)
+    print(f"{len(daily)} ticker-days, {int(daily['n_articles'].sum())} articles -> {SIGNALS}")

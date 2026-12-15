@@ -2,27 +2,26 @@
 """
 app.py
 news-driven equity signals dashboard.
-ranks all tickers long/short, most to least recommended, with professional
+ranks all tickers by the tone of their recent news, with
 dark charts, recent events, a data-confidence score, source links, tabs
 (Long / Short / About), field tooltips, and methodology panels.
 run: streamlit run app.py
 """
 
 import json
-import pandas as pd
-import numpy as np
-import yfinance as yf
-import streamlit as st
+
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import streamlit as st
+import yfinance as yf
 
 st.set_page_config(page_title="News-Driven Equity Signals", layout="wide")
 plt.style.use("dark_background")  # professional dark charts
 
 # 1- config
 SIGNALS = "raw_data/signals.csv"
-SENT = "raw_data/sentiment.jsonl"
-EVENTS = "raw_data/events.jsonl"
-MERGED = "raw_data/merged_slim.jsonl"
+ARTICLES = "raw_data/articles.csv.gz"
 COLS = 4
 
 # field explanations shown on hover (help=)
@@ -45,13 +44,7 @@ def load_signals():
 
 @st.cache_data
 def load_articles():
-    sent = pd.DataFrame(json.loads(l) for l in open(SENT, encoding="utf-8"))
-    ev = pd.DataFrame(json.loads(l) for l in open(EVENTS, encoding="utf-8"))
-    merged = pd.DataFrame(json.loads(l) for l in open(MERGED, encoding="utf-8"))
-    keys = ["ticker", "date", "source", "title"]
-    df = sent.merge(ev[keys + ["events"]], on=keys, how="left")
-    df = df.merge(merged[keys + ["link"]], on=keys, how="left")  # bring links in
-    return df
+    return pd.read_csv(ARTICLES, keep_default_na=False, dtype={"ticker": str, "title": str, "link": str})
 
 @st.cache_data
 def load_prices(ticker, start, end):
@@ -153,8 +146,8 @@ def pro_chart(ticker, tsig):
     ax1.set_title(f"{ticker} · Price (white) vs News Sentiment (bars) · {span}",
                   color="white", fontsize=6.5)
 
-    for s in ax1.spines.values(): s.set_color("#333")
-    for s in ax2.spines.values(): s.set_color("#333")
+    for spine in (*ax1.spines.values(), *ax2.spines.values()):
+        spine.set_color("#333")
     fig.tight_layout(pad=0.3)
     return fig
 
@@ -180,7 +173,7 @@ def render_grid(rank_df, signals, articles, n_show, stats):
     rows = rank_df.head(n_show).to_dict("records")
     for i in range(0, len(rows), COLS):
         cols = st.columns(COLS)
-        for col, row in zip(cols, rows[i:i+COLS]):
+        for col, row in zip(cols, rows[i:i+COLS], strict=False):
             with col:
                 tsig = signals[signals["ticker"] == row["ticker"]].sort_values("date")
                 color = "green" if row["score"] > 0 else "red"
@@ -196,7 +189,7 @@ def render_grid(rank_df, signals, articles, n_show, stats):
                 st.caption(f"Avg sources/day: {row['avg_sources']}", help=TIP["sources"])
                 st.caption(f"Recent events: {row['recent_events']}", help=TIP["events"])
                 st.caption(f"Data confidence: {row['conf']}/100 ({row['conf_label']})", help=TIP["confidence"])
-                st.pyplot(pro_chart(row["ticker"], tsig))
+                st.pyplot(pro_chart(row["ticker"], tsig), clear_figure=True)
                 with st.expander("Why this signal? (top driving news)"):
                     show_drivers(row["ticker"], articles, tsig)
 
@@ -232,13 +225,12 @@ def s_num(key, fmt="{:.2f}", default="n/a"):
             return str(stats[key])
     return default
 
-t_all = s_num("t_all")
-n_days = s_num("n_days", "{:d}")
-t_high = s_num("t_high")
-t_low = s_num("t_low")
-t_raw = s_num("t_raw")            # raw-mean baseline (auto if present)
-sharpe = s_num("sharpe")
-hit = s_num("hit", "{:.0f}")
+base = (stats or {}).get("timing", {}).get("close_to_close", {})
+tradable = (stats or {}).get("timing", {}).get("next_day_open", {})
+t_all, sharpe, hit, n_days = (base.get(k, "n/a") for k in ("t", "sharpe", "hit", "days"))
+t_high = (stats or {}).get("high_coverage", {}).get("t", "n/a")
+t_low = (stats or {}).get("low_coverage", {}).get("t", "n/a")
+t_raw = (stats or {}).get("raw_mean", {}).get("t", "n/a")
 total_art = s_num("total_articles", "{:,}")
 nonzero_art = s_num("nonzero_articles", "{:,}")
 ticker_days = s_num("ticker_days", "{:,}")
@@ -271,11 +263,11 @@ st.caption(f"**{len(rank)} tickers** · :green[{len(longs)} long] / :red[{len(sh
 
 # search result - show one ticker's card directly if searched
 if search:
-    hit = rank[rank["ticker"] == search]
-    if len(hit):
+    found = rank[rank["ticker"] == search]
+    if len(found):
         st.divider()
         st.subheader(f"🔍 Search result: {search}")
-        render_grid(hit, signals, articles, 1, stats)
+        render_grid(found, signals, articles, 1, stats)
         st.divider()
     else:
         st.warning(f"'{search}' not found in current ranking (check spelling, or lower the Min filters).")
@@ -284,17 +276,17 @@ if search:
 tab_long, tab_short, tab_about = st.tabs(["🟢 LONG", "🔴 SHORT", "ℹ️ About & methodology"])
 
 with tab_long:
-    st.header(":green[LONG — buy candidates]  (most to least recommended)")
+    st.header(":green[LONG: most positive recent news]")
     render_grid(longs, signals, articles, n_show, stats)
 
 with tab_short:
-    st.header(":red[SHORT — sell candidates]  (most to least recommended)")
+    st.header(":red[SHORT: most negative recent news]")
     render_grid(shorts, signals, articles, n_show, stats)
 
 with tab_about:
     # live headline metrics (auto from stats.json)
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Backtest t-stat", t_all, help="Overall long-short t-stat. ~2.0 = statistically significant.")
+    m1.metric("Backtest t-stat", t_all, help="Close-to-close long-short t-stat, before costs. See the timing table below before reading anything into it.")
     m2.metric("Sharpe", sharpe, help="Annualized Sharpe ratio of the daily long-short spread.")
     m3.metric("Hit rate", f"{hit}%" if hit != "n/a" else "n/a", help="Share of days the long-short spread was positive.")
     m4.metric("Trading days", n_days, help="Number of trading days in the backtest.")
@@ -313,6 +305,17 @@ with tab_about:
 - **Why this signal?** — the actual headlines that drove the score, with source and link.
 </small>
 """, unsafe_allow_html=True)
+
+    # where in the day the return sits
+    st.subheader("Where in the day the return sits")
+    labels = {"close_to_close": "Close of news day to next close (the original test)",
+              "overnight": "Close of news day to next open", "next_day_open": "Next open to next close",
+              "lag_one_day": "One day later, close to close"}
+    st.table(pd.DataFrame([{"Trade": labels[k], "mean per day (bp)": v["mean_bp"], "t-stat": v["t"], "hit %": v["hit"]}
+                           for k, v in (stats or {}).get("timing", {}).items()]))
+    st.warning("Articles carry a date but no clock time. News published after the close is in the signal, and the "
+               "overnight move already reflects it. From the next open, the first trade that surely comes after the "
+               "news, there is no gain. This is a study of timing, not a trading strategy.")
 
     # limitations panel - numbers read from saved stats.json
     with st.expander("⚠ limitations — read before trusting any signal"):
@@ -334,13 +337,14 @@ though far less than a small model. Every score still traces to a specific artic
 consistency, not a p-value. *Example:* a ticker with few articles can still show a strong score.
 
 **Sample size.** The backtest spans ~{n_days} trading days, overall t-stat ≈ {t_all}
-(around the ~2.0 significance threshold). Encouraging, but still a short history — treat as suggestive.
+before costs. From the next open the t-stat is {tradable.get("t", "n/a")}. The weights, the prompt and the model were
+chosen on the same days, so no p-value is claimed.
 
 **Coverage.** Heavily-covered stocks give t-stat ≈ {t_high}; thinly-covered ones ≈ {t_low}.
-With the stronger LLM sentiment the signal now holds across both, not only well-covered names.
+
 
 **Other caveats.** Sources expose only ~2 months back (recent days over-represented).
-Returns are next-day (no look-ahead). Universe is the S&P 500 at one snapshot, plus MRVL and
+Returns start at the close of the news day, so news published after that close leaks in. Universe is the S&P 500 at one snapshot, plus MRVL and
 SPCX added manually (both newly index-eligible in 2026); prices via Yahoo Finance cover both
 NYSE and NASDAQ listings; mid-year index changes aren't tracked.
 
@@ -379,18 +383,14 @@ Raw t-stat ≈ {t_raw} rises to {t_all} with all three layers.
 problem was neutral dilution, not in-text noise.
 - *Same-day returns* — gave t-stat 8.66, but that is look-ahead leakage (using news that
 prints after the price moved). Rejected; reverted to next-day.
-- *2-day horizon, shift(-2)* — gave a NEGATIVE t-stat (≈ -1.5): the signal reverses after two
-days. Classic overreaction / mean-reversion — the market over-responds on day 1, corrects on day 2.
-Confirms next-day (shift -1) is the right horizon.
+- *2-day horizon, shift(-2)*: a NEGATIVE t-stat (≈ -1.5). The gain does not last past the first close.
 - *FinBERT vs Qwen3-4B (model comparison)* — ran both on the same 131k articles, same backtest.
 With a plain label prompt FinBERT won (t-stat 1.30 vs 0.71); but with a numeric price-impact
-prompt Qwen3 won decisively and significantly (t-stat 2.19 vs 1.41). Same model, only the prompt
-changed — so prompt design mattered more than model size. Qwen3 is now the primary engine.
+prompt Qwen3 scored higher (t-stat 2.19 vs 1.41). Same model, only the prompt changed. The prompt was
+picked by this score, so it is not independent evidence. The inputs of this comparison are not in the repo.
 
 **Coverage experiment.** Splitting ticker-days by news coverage: heavily-covered stocks give
-t-stat ≈ {t_high}; thinly-covered ones ≈ {t_low}. With FinBERT the signal lived only in
-well-covered names (thin coverage was noise); the stronger Qwen3 sentiment extended it to
-thinly-covered names too — a sign the model, not just the coverage, drives the edge.
+t-stat ≈ {t_high}; thinly-covered ones ≈ {t_low}. The two groups were not tested against each other.
 </small>
 """, unsafe_allow_html=True)
 
@@ -405,17 +405,14 @@ thinly-covered names too — a sign the model, not just the coverage, drives the
                           f"**{m.get('blend', 0):+.2f}** |\n")
             st.markdown(f"""
 <small>
-Momentum alone (buy recent winners, short recent losers) **loses** on news-covered stocks —
-these are heavily-traded names prone to overreaction, so raw momentum reverses. Adding news
-sentiment fixes it: filtering out longs with bad news (and shorts with good news), or blending
-sentiment into the rank, turns a losing strategy into a winning one. The effect is monotone —
-more sentiment, higher t-stat — across every lookback.
+Momentum alone (buy recent winners, short recent losers) scores below zero on these days. Adding news
+sentiment, as a filter or as half of the rank, raises the t-stat at every lookback. None of the nine
+values reaches 1, so this is a direction and not a result. Same close-to-close timing as above.
 </small>
 
 | Lookback | Momentum alone | + News filter | + Sentiment blend |
 |---|---|---|---|
 {mrows}
 
-<small>*Best: 21-day momentum blended with sentiment (t-stat +0.87, up from −0.67 alone).
-Sentiment is the filter that separates real momentum from a bubble.*</small>
+
 """, unsafe_allow_html=True)

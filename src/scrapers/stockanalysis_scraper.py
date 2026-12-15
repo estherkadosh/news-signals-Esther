@@ -5,19 +5,19 @@ fetches recent 2026 news (title + summary + date) for the s&p 500 from stockanal
 and saves each ticker to its own jsonl file. resumable: done tickers are skipped.
 """
 
-import requests
 import json
 import os
 import sys
 import time
 from datetime import datetime
+
 from lxml import html
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))  # make src/ importable
+from client import get
 from sp500 import get_tickers
 
 # 1- config
-HEADERS = {"User-Agent": "Esther Kadosh esther.kadosh@mail.huji.ac.il"}  # polite identification
 OUT_DIR = "raw_data/stockanalysis_news"  # output folder
 # RATE = 1.0  # 1 sec between tickers - be gentle
 RATE = 3.0  # 3 sec between tickers - stockanalysis is rate-sensitive
@@ -31,7 +31,7 @@ def get_news(ticker):
     """
     url = f"https://stockanalysis.com/stocks/{ticker}/"
     for attempt in range(3):
-        r = requests.get(url, headers=HEADERS)
+        r = get(url)
         if r.status_code == 429:  # rate-limited - back off and retry
             time.sleep(30 * (attempt + 1))
             continue

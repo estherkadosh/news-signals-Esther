@@ -6,17 +6,17 @@ from sec edgar, and saves each ticker's filings + body text to its own jsonl fil
 resumable: tickers already downloaded are skipped.
 """
 
-import requests
-import time
 import json
 import os
 import sys
+import time
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))  # make src/ importable
+from client import get
 from sp500 import get_tickers
 
 # 1- config
-HEADERS = {"User-Agent": "Esther Kadosh esther.kadosh@mail.huji.ac.il"}  # required by sec
+# sec.gov asks for a contact: set SCRAPER_CONTACT yourself before running
 RATE = 0.2  # =5 requests/sec
 OUT_DIR = "raw_data/edgar_filings"  # output folder
 
@@ -27,7 +27,7 @@ def load_cik_map():
     returns a dict of ticker -> 10-digit cik for fast lookup.
     """
     url = "https://www.sec.gov/files/company_tickers.json"
-    r = requests.get(url, headers=HEADERS)
+    r = get(url)
     r.raise_for_status()
     return {e["ticker"]: str(e["cik_str"]).zfill(10) for e in r.json().values()}
 
@@ -37,7 +37,7 @@ def get_filings(cik):
     this fetches the recent filings list for a company by its CIK.
     """
     url = f"https://data.sec.gov/submissions/CIK{cik}.json"
-    r = requests.get(url, headers=HEADERS)
+    r = get(url)
     r.raise_for_status()
     return r.json()
 
@@ -56,7 +56,7 @@ def extract_8k(data, cik, ticker):
 
     records = []
     cik_int = int(cik)  # without leading zeros - for url path
-    for form, date, acc, doc in zip(forms, dates, accessions, docs):
+    for form, date, acc, doc in zip(forms, dates, accessions, docs, strict=True):
         if form == "8-K" and date >= "2024-01-01":  # extended window for deeper history
         # if form == "8-K" and date >= "2026-01-01":  # 2026 only - project window
             acc_nodash = acc.replace("-", "")  # without dashes - for url path
@@ -102,7 +102,7 @@ def fetch_body(url):
     3-strips boilerplate and returns the text, or none if extraction failed.
     """
     import trafilatura
-    r = requests.get(url, headers=HEADERS)
+    r = get(url)
     r.raise_for_status()
     text = trafilatura.extract(r.text)  # html -> clean text
     if not text:
