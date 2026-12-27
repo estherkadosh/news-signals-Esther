@@ -1,5 +1,7 @@
 # News signals on the S&P 500: a backtest, and what is left of it
 
+[![ci](https://github.com/estherkadosh/news-signals-Esther/actions/workflows/ci.yml/badge.svg)](https://github.com/estherkadosh/news-signals-Esther/actions/workflows/ci.yml)
+
 Does the tone of today's financial news say anything about tomorrow's stock
 returns? This project collects news for the whole S&P 500, scores 131,148
 articles with a small open LLM, builds one signal per ticker per day, and tests a
@@ -15,6 +17,8 @@ Hebrew University), August 2026. Live dashboard:
 **A backtest is not a forecast and not investment advice.**
 
 ## Results
+
+![The whole gain comes overnight](docs/results.svg)
 
 154 trading days, 2026-01-02 to 2026-08-13. Each day: long the 20% of tickers
 with the most positive news, short the 20% with the most negative.
