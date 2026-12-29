@@ -1,5 +1,6 @@
 # ignore everything in raw_data by default
 raw_data/*
+!raw_data/intervals.json
 raw_data/*/
 
 # but allow the files the deployed app needs
