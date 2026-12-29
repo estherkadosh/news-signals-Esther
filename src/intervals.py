@@ -57,4 +57,5 @@ def main():
 
 if __name__ == "__main__":
     for k, v in main()["windows"].items():
-        print(f"{k:16s} {v['mean_bp']:6.1f} bp  CI {v['ci95_bp']}  P>0 {v['share_of_resamples_above_0']}  break-even {v['break_even_bp_per_trade']} {v['break_even_ci95']}")
+        print(f"{k:16s} {v['mean_bp']:6.1f} bp  CI {v['ci95_bp']}  P>0 {v['share_of_resamples_above_0']}",
+              f"break-even {v['break_even_bp_per_trade']} {v['break_even_ci95']}")
