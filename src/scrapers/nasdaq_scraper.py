@@ -5,7 +5,6 @@ fetches recent 2026 news (title + date + publisher) for the s&p 500 from nasdaq'
 internal news api, saving each ticker to its own jsonl. resumable: done tickers skipped.
 """
 
-import requests
 import json
 import os
 import sys
@@ -13,13 +12,11 @@ import time
 from datetime import datetime
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))  # make src/ importable
+from client import get
 from sp500 import get_tickers
 
 # 1- config
-HEADERS = {
-    "accept": "application/json",
-    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
-}  # nasdaq api needs a browser-like UA
+# robots.txt of api.nasdaq.com disallows everything, so client.get() stops this scraper
 OUT_DIR = "raw_data/nasdaq_news"  # output folder
 RATE = 1.0  # 1 sec between tickers - be gentle
 
@@ -30,7 +27,7 @@ def get_news(ticker):
     2-returns the rows list (or empty if none).
     """
     url = f"https://api.nasdaq.com/api/news/topic/articlebysymbol?q={ticker}|stocks&offset=0&limit=20"
-    r = requests.get(url, headers=HEADERS, timeout=30)
+    r = get(url)
     r.raise_for_status()
     data = r.json()
     return (data.get("data") or {}).get("rows") or []

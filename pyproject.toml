@@ -1,0 +1,16 @@
+[tool.ruff]
+line-length = 150
+target-version = "py312"
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"app.py" = ["E501"]  # help texts
+
+[tool.ruff.lint.isort]
+known-first-party = ["client", "core", "sp500"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

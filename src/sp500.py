@@ -5,8 +5,9 @@ fetches the current s&p 500 ticker list from wikipedia and caches it to disk.
 other scrapers import get_tickers() to loop over the universe.
 """
 
-import os
 import json
+import os
+
 import pandas as pd
 
 # 1- config
@@ -21,11 +22,11 @@ def get_tickers():
     if os.path.exists(CACHE):
         return json.load(open(CACHE, encoding="utf-8"))
 
-    import requests
     from io import StringIO
+
+    from client import get
     url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
-    headers = {"User-Agent": "Esther Kadosh esther.kadosh@mail.huji.ac.il"}  # wikipedia blocks anonymous requests
-    r = requests.get(url, headers=headers)
+    r = get(url)
     r.raise_for_status()
     tables = pd.read_html(StringIO(r.text))  # first table holds the constituents
     tickers = tables[0]["Symbol"].str.replace(".", "-", regex=False).tolist()  # BRK.B -> BRK-B

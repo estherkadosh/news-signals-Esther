@@ -3,28 +3,13 @@
 explain.py
 for a given ticker+date, returns the top driving articles behind its sentiment signal:
 the most positive and most negative headlines, with source and events.
-this is the explainability layer for the app.
+a command-line check. the app has its own version of this view.
 """
 
-import json
-import pandas as pd
+from core import load_articles
 
-# 1- config
-SENT = "raw_data/sentiment.jsonl"  # per-article polarity
-EVENTS = "raw_data/events.jsonl"   # per-article event tags
 
-# 2- load merged per-article
-def load():
-    """
-    joins sentiment and events per article into one dataframe.
-    """
-    sent = pd.DataFrame(json.loads(l) for l in open(SENT, encoding="utf-8"))
-    ev = pd.DataFrame(json.loads(l) for l in open(EVENTS, encoding="utf-8"))
-    keys = ["ticker", "date", "source", "title"]
-    df = sent.merge(ev[keys + ["events"]], on=keys, how="left")
-    return df
-
-# 3- explain one ticker-day
+# 1- explain one ticker-day
 def explain(df, ticker, date, k=3):
     """
     returns top-k positive and top-k negative driving articles for ticker on date.
@@ -40,8 +25,8 @@ def explain(df, ticker, date, k=3):
 
 # final- run
 def main():
-    df = load()
-    # demo: explain AAPL on its ceo-change day
+    df = load_articles()
+    # example ticker-day
     res = explain(df, "NVDA", "2026-06-03")
     if res:
         print(f"{res['ticker']} {res['date']}  mean_polarity={res['mean_polarity']}  n={res['n_articles']}")

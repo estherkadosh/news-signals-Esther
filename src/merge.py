@@ -5,9 +5,9 @@ merges all five source folders into one unified jsonl table.
 fields: ticker, date, source, title, text, link. dedupes on (ticker, title).
 """
 
+import glob
 import json
 import os
-import glob
 
 # 1- config
 SOURCES = {

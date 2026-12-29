@@ -1,214 +1,128 @@
-﻿# News-Driven Equity Signals - S&P 500
+# News signals on the S&P 500: a backtest, and what is left of it
 
-**Live app:** https://esther-news-signals.streamlit.app/
-**Author:** Esther Kadosh - Course 55724 (Data Science Practicum, Prof. Ronen Feldman, HUJI) - August 2026
+[![ci](https://github.com/estherkadosh/news-signals-Esther/actions/workflows/ci.yml/badge.svg)](https://github.com/estherkadosh/news-signals-Esther/actions/workflows/ci.yml)
 
-An end-to-end NLP pipeline that scrapes financial news for the whole S&P 500, scores each
-article's sentiment with an LLM (Qwen3-4B), tags event types, aggregates to a per-ticker-day
-signal, and backtests a next-day long-short strategy. Results are served through a live
-Streamlit dashboard.
+Does the tone of today's financial news say anything about tomorrow's stock
+returns? This project collects news for the whole S&P 500, scores 131,148
+articles with a small open LLM, builds one signal per ticker per day, and tests a
+long-short portfolio on it.
 
----
+The original test looks good. Moving the trade by a few hours removes the gain.
+Both numbers are below, from one command.
 
-## Key findings
+Final project for Data Science Practicum (course 55724, Prof. Ronen Feldman,
+Hebrew University), August 2026. Live dashboard:
+[esther-news-signals.streamlit.app](https://esther-news-signals.streamlit.app/)
 
-- **Final signal is statistically significant:** t-stat ≈ 2.2, Sharpe ≈ 2.8, hit rate ≈ 58%
-  over ~150 trading days (131k articles, Jan 2024 – Jul 2026).
-- **Weighting in layers** each raised the t-stat: raw mean → + source/strength weighting →
-  + confidence weighting.
-- **Prompt matters more than model size:** on the same 131k articles, a *plain-label* prompt made
-  FinBERT win (1.30 vs 0.71), but a *numeric price-impact* prompt made Qwen3 win decisively and
-  significantly (2.19 vs 1.41). Same model — only the prompt changed. Qwen3 is now the primary engine.
-- **Coverage:** the signal is strongest on well-covered names; with the stronger LLM sentiment it
-  also holds on thinly-covered ones.
-- **Honest rejected experiments:** same-day returns (t-stat 8.66 = look-ahead leakage, rejected);
-  2-day horizon (negative t-stat = overreaction / mean-reversion).
-- **Bonus thesis:** news sentiment used as a *momentum filter* turns a losing momentum strategy
-  into a winning one (21-day blend, monotone improvement across lookbacks).
+**A backtest is not a forecast and not investment advice.**
 
----
+## Results
 
-## Pipeline overview
+![The whole gain comes overnight](docs/results.svg)
 
-```
-5 scrapers ─► merge ─► clean ─► Qwen3 sentiment (Kaggle GPU) ─► events ─►
-build_signals ─► backtest / coverage / momentum ─► save_stats ─► Streamlit app
-```
+154 trading days, 2026-01-02 to 2026-08-13. Each day: long the 20% of tickers
+with the most positive news, short the 20% with the most negative.
 
-Sources: SEC EDGAR (8-K filings), Finviz, StockAnalysis, Yahoo Finance, NASDAQ.
-Two NLP layers: Qwen3-4B sentiment (−1..+1 price-impact score) + rule-based event tags (8 types).
+| When the position is held | Mean per day | t-stat | Days with a gain |
+|---|---:|---:|---:|
+| Close of the news day to the next close (original test) | +15.5 bp | 2.16 | 56.5% |
+| Close of the news day to the next open | +19.0 bp | 3.47 | 61.7% |
+| **Next open to next close** | **−3.8 bp** | **−0.68** | **48.7%** |
+| One day later, close to close | −13.8 bp | −2.28 | 39.0% |
 
----
+**All of the gain is overnight.** The articles carry a date and no clock time.
+News published after the close is already in the signal, and the overnight move
+already contains the reaction to it. The next open is the first price that surely
+comes after the news, and from there nothing is left. The data cannot separate a
+real overnight effect from this leak.
 
-## Repository structure
+Three more checks on the original test:
 
-```
-app.py                     Streamlit dashboard (reads raw_data/*)
-requirements.txt           Python dependencies
-src/
-  sp500.py                 scrapes the S&P 500 constituent list
-  scrapers/
-    edgar_scraper.py       SEC EDGAR 8-K filings (deep history)
-    finviz_scraper.py      Finviz headlines
-    stockanalysis_scraper.py
-    yahoo_scraper.py       via yfinance
-    nasdaq_scraper.py      NASDAQ internal news API
-  merge.py                 unify 5 sources -> merged.jsonl (dedup, mojibake fix)
-  clean.py                 source-specific text cleaning -> merged_clean.jsonl
-  make_qwen_full.py        build the Qwen input file for the GPU run
-  qwen_to_sentiment.py     convert Qwen output into sentiment.jsonl (primary engine)
-  sentiment.py             FinBERT sentiment (baseline / comparison)
-  events.py                rule-based event classifier -> events.jsonl
-  build_signals.py         per-ticker-day signal with source/strength/confidence weighting
-  backtest.py              next-day long-short backtest (t-stat, Sharpe, hit)
-  coverage_test.py         weighting progression + high/low coverage split
-  source_test.py           per-source diagnostic backtest
-  compare_models.py        FinBERT vs Qwen head-to-head on the same articles
-  momentum.py              momentum + news-filter thesis
-  save_stats.py            writes raw_data/stats.json for the app (t-stat, Sharpe, hit...)
-  save_momentum.py         writes raw_data/momentum.json for the app
-  slim_merged.py           lightweight merged file (links only) for deployment
-  explain.py               top driving headlines behind a ticker-day (used by the app)
+| Check | t-stat |
+|---|---:|
+| Trading cost of 2 bp per trade, four trades a day | 1.05 |
+| Trading cost of 5 bp per trade | −0.62 |
+| First 77 days / last 77 days | 2.11 / 1.00 |
+| Plain mean of the articles, no weights | 1.34 |
+
+**Multiple testing.** The source weights, the LLM prompt, the model and the
+holding period were all chosen by looking at this t-stat on these days. The 2.16
+survived several tries, so no p-value is claimed.
+
+**Momentum.** Adding the signal to a momentum strategy raises the t-stat at 5, 21
+and 63 days, but none of the nine values reaches 1 (`raw_data/momentum.json`).
+
+**What changed since the first version.** It reported t = 2.25 and called the
+signal significant. Two things moved: a join on an empty filing title had added 378
+extra rows, now fixed, and nine of 505 tickers no longer have prices on
+Yahoo. The reading changed because of the timing table, not because of those.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+  S[5 news sources] --> M[Merge, dedupe, clean] --> Q[Qwen3-4B: one score per article, −1 to +1]
+  M --> E[Event tags, 8 rules]
+  Q --> A[articles.csv.gz]
+  E --> A
+  A --> B[One signal per ticker per day] --> T[Backtest: four timings, costs, halves]
+  T --> D[Streamlit dashboard]
 ```
 
-`raw_data/` holds the data and is **not** committed except the small files the deployed app
-needs (`signals.csv`, `sentiment.jsonl`, `events.jsonl`, `merged_slim.jsonl`, `stats.json`,
-`momentum.json`). Raw scraped folders and the full `merged.jsonl` are gitignored.
+Articles: Finviz 72,348, NASDAQ 23,008, Yahoo 17,727, SEC EDGAR 11,833,
+StockAnalysis 6,232. A ticker-day needs at least two articles.
 
----
+## Run
 
-## Setup
-
-Requires Python 3.12 (Anaconda recommended).
+Reproduce every number above from the data in this repo, with no key and no GPU:
 
 ```bash
-conda create -n news-signals python=3.12 -y
-conda activate news-signals
 pip install -r requirements.txt
-```
-
-No API keys are required — all five sources are public/free (SEC EDGAR asks for a
-descriptive User-Agent, already set in `edgar_scraper.py`). The Qwen3 step runs on a free
-Kaggle GPU (see below); no paid API is used.
-
----
-
-## Run the full pipeline end-to-end
-
-From the project root, with the `news-signals` environment active:
-
-```bash
-# 1- scrape all five sources (incremental & resumable)
-python src/scrapers/edgar_scraper.py
-python src/scrapers/finviz_scraper.py
-python src/scrapers/stockanalysis_scraper.py
-python src/scrapers/yahoo_scraper.py
-python src/scrapers/nasdaq_scraper.py
-
-# 2- merge + clean the text
-python src/merge.py
-python src/clean.py
-
-# 3- sentiment (LLM) — see the Kaggle step below, then:
-python src/qwen_to_sentiment.py     # turns the Qwen output into sentiment.jsonl
-
-# 4- events + signal + slim file for the app
-python src/events.py
-python src/build_signals.py
-python src/slim_merged.py
-
-# 5- stats the app reads
-python src/save_stats.py
-python src/save_momentum.py
-```
-
-To reproduce the analysis figures / numbers:
-
-```bash
-python src/backtest.py          # headline t-stat, Sharpe, hit rate
-python src/coverage_test.py     # weighting progression + coverage split
-python src/source_test.py       # per-source diagnostic
-python src/compare_models.py    # FinBERT vs Qwen (needs both sentiment files)
-python src/momentum.py          # momentum + news-filter thesis
-```
-
-*(A quick FinBERT-only run is possible without a GPU by using `python src/sentiment.py`
-in place of the Qwen step; Qwen is the primary engine and gives the significant result.)*
-
----
-
-## Qwen3 sentiment on Kaggle (GPU step)
-
-Local inference needs a GPU with ≥ ~8GB VRAM; a typical laptop GPU (2GB) cannot run Qwen3.
-The sentiment step therefore runs on a free Kaggle T4 (16GB, 30 GPU-hrs/week):
-
-1. Build the input file locally: `python src/make_qwen_full.py`
-   → creates `raw_data/qwen_input_full.jsonl` (all articles).
-2. On Kaggle: upload that file as a Dataset (e.g. `news-signals-full`).
-3. In a Kaggle Notebook: set **Accelerator = GPU T4**, add the dataset as input, and run the
-   cells that (a) load `Qwen/Qwen3-4B-Instruct-2507`, (b) score each article with the numeric
-   price-impact prompt, (c) write `qwen_sentiment_full.jsonl` with resume/checkpointing.
-4. Download `qwen_sentiment_full.jsonl` into `raw_data/`.
-5. Back locally: `python src/qwen_to_sentiment.py` converts it into `sentiment.jsonl`
-   (the FinBERT file is backed up to `sentiment_finbert.jsonl` for comparison).
-
-The Qwen prompt asks for a single number in −1.0..+1.0 ("how will this news affect the stock's
-price"), which outperformed a plain positive/negative/neutral label.
-
----
-
-## Refresh the data and update the live app
-
-The app is a snapshot; to refresh it on a ~3-day cadence:
-
-```bash
-# 1- pull new articles + prepare the Qwen input (does NOT overwrite Qwen sentiment)
-python src/scrapers/edgar_scraper.py
-python src/scrapers/finviz_scraper.py
-python src/scrapers/stockanalysis_scraper.py
-python src/scrapers/yahoo_scraper.py
-python src/scrapers/nasdaq_scraper.py
-python src/merge.py
-python src/clean.py
-python src/make_qwen_full.py
-
-# 2- run Qwen on Kaggle (see the section above), download qwen_sentiment_full.jsonl to raw_data/
-
-# 3- rebuild everything with the new sentiment
-python src/qwen_to_sentiment.py
-python src/events.py
-python src/build_signals.py
-python src/save_stats.py
-python src/save_momentum.py
-python src/slim_merged.py
-
-# 4- deploy: push to GitHub — Streamlit Cloud redeploys automatically
-git add .
-git commit -m "data refresh"
-git push
-```
-
-The app text is fully data-driven: every current-state number (t-stat, Sharpe, hit rate,
-coverage, momentum, article counts) is read live from `stats.json` / `momentum.json`, so a
-refresh + push updates the dashboard with **no code edits**. (The historical experiment numbers —
-the leakage test, the model comparison — are a fixed record and intentionally stay constant.)
-
-Keeping a long run alive on Windows: `powercfg /change standby-timeout-ac 0` (and the `-dc`,
-`hibernate-*` variants) prevents sleep during multi-hour scrapes.
-
----
-
-## Run the app locally
-
-```bash
+python src/build_signals.py     # articles.csv.gz -> signals.csv
+python src/backtest.py          # stats.json, daily_spreads.csv (downloads prices)
+python src/momentum.py          # momentum.json
 streamlit run app.py
 ```
 
----
+Prices come from Yahoo on the day you run it, so the last decimal can move. Tests
+need no network: `pip install -r requirements-dev.txt`, `pytest`.
+
+<details>
+<summary>Collect and score the news again</summary>
+
+1. `src/scrapers/*.py`, then `src/merge.py`, `src/clean.py`, `src/make_qwen_full.py`.
+2. Score `qwen_input_full.jsonl` with `Qwen/Qwen3-4B-Instruct-2507` on a GPU
+   (a free Kaggle T4 is enough), and put the output in `raw_data/`.
+3. `src/qwen_to_sentiment.py`, `src/events.py`, `src/slim_merged.py`,
+   `src/pack_articles.py`.
+
+All requests go through `src/client.py`, which reads `robots.txt` first and uses a
+generic client name. Set `SCRAPER_CONTACT` yourself if a site asks for a contact,
+as sec.gov does. `api.nasdaq.com` disallows automated access in `robots.txt`, so
+that scraper now stops. The NASDAQ articles in the data were collected before
+this check existed. Read each site's terms before you collect anything.
+</details>
 
 ## Limitations
 
-Short history (~150 trading days) — significant but still a small sample. The LLM can misread
-sarcasm. Sources expose only ~2 months of history (EDGAR reaches back further). Universe is the
-S&P 500 at one snapshot plus MRVL and SPCX (added manually); mid-year index changes aren't
-tracked. **Not investment advice — a research project.**
+- 154 days in one market period. That is a small sample for daily returns.
+- No clock time on the articles. This is the main limit, see above.
+- The ticker list is one snapshot of the index, so companies that left it are
+  missing (survivorship bias). Nine tickers have no prices today.
+- Short positions are assumed to be free and always available.
+- The FinBERT comparison shown in the dashboard needs files that are not in this
+  repo, so it cannot be reproduced from here.
+
+## Files
+
+| Path | Role |
+|---|---|
+| `src/core.py` | One implementation of the test, the timings and the statistics. |
+| `src/backtest.py` | Every number above. |
+| `src/momentum.py`, `src/source_test.py`, `src/compare_models.py` | Side studies. |
+| `src/build_signals.py` | Articles to one row per ticker per day. |
+| `src/pack_articles.py` | Scores, events and links into one compressed file. |
+| `src/client.py`, `src/scrapers/` | Collection. |
+| `app.py` | Dashboard. Reads `raw_data/` only. |
+
+MIT licence for the code. Headlines and links belong to their publishers.

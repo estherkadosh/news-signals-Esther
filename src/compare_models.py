@@ -7,8 +7,9 @@ so any t-stat difference comes from the model, not the data.
 """
 
 import json
-import pandas as pd
+
 import numpy as np
+import pandas as pd
 import yfinance as yf
 
 # 1- config
@@ -27,7 +28,7 @@ def load_sent(path):
     """
     reads per-article polarity into a dataframe with the shared keys.
     """
-    rows = [json.loads(l) for l in open(path, encoding="utf-8")]
+    rows = [json.loads(line) for line in open(path, encoding="utf-8")]
     df = pd.DataFrame(rows)
     return df[["ticker", "date", "source", "title", "polarity"]]
 
@@ -93,8 +94,8 @@ def main():
     qw = load_sent(QWEN)
 
     # restrict finbert to exactly the articles qwen scored, for a fair test
-    keys = set(zip(qw["ticker"], qw["date"], qw["source"], qw["title"]))
-    fb = fb[[k in keys for k in zip(fb["ticker"], fb["date"], fb["source"], fb["title"])]]
+    keys = set(zip(qw["ticker"], qw["date"], qw["source"], qw["title"], strict=True))
+    fb = fb[[k in keys for k in zip(fb["ticker"], fb["date"], fb["source"], fb["title"], strict=True)]]
     print(f"finbert articles {len(fb)}, qwen articles {len(qw)}")
 
     d_fb, d_qw = build(fb), build(qw)
