@@ -45,6 +45,19 @@ Three more checks on the original test:
 | First 77 days / last 77 days | 2.11 / 1.00 |
 | Plain mean of the articles, no weights | 1.34 |
 
+**Intervals and the break-even cost.** `python src/intervals.py` resamples the 154 daily results in blocks of five
+trading days (10,000 resamples, seed 0) and asks what cost per trade would bring each mean to zero, with four trades a day.
+
+| When the position is held | Mean, bp per day | 95% interval | Break-even cost, bp per trade |
+|---|---:|---:|---:|
+| Close to next close (original test) | +15.5 | [-0.1, +31.0] | 3.9 [-0.0, 7.8] |
+| Close to next open | +19.0 | [+6.5, +32.1] | 4.8 [1.6, 8.0] |
+| **Next open to next close** | -3.8 | [-13.4, +5.3] | -0.9 [-3.4, 1.3] |
+| One day later, close to close | -13.8 | [-26.4, -3.6] | -3.5 [-6.6, -0.9] |
+
+The original test's interval reaches zero once neighbouring days may move together, and a cost of about 4 bp per trade
+erases it. Only the overnight window, which may contain news published after the close, stays above zero.
+
 **Multiple testing.** The source weights, the LLM prompt, the model and the
 holding period were all chosen by looking at this t-stat on these days. The 2.16
 survived several tries, so no p-value is claimed.
