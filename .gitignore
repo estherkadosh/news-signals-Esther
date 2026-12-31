@@ -9,6 +9,7 @@ raw_data/*/
 !raw_data/daily_spreads.csv
 !raw_data/stats.json
 !raw_data/momentum.json
+!raw_data/names.json
 
 # python junk
 __pycache__/

@@ -4,7 +4,7 @@ app.py
 news-driven equity signals dashboard.
 ranks all tickers by the tone of their recent news, with
 dark charts, recent events, a data-confidence score, source links, tabs
-(Long / Short / About), field tooltips, and methodology panels.
+(good news / bad news / how it works), field tooltips, and methodology panels.
 run: streamlit run app.py
 """
 
@@ -27,7 +27,6 @@ COLS = 4
 # field explanations shown on hover (help=)
 TIP = {
     "score": "Sentiment score from -1 to +1. How positive recent news is for this stock. Not a price prediction - a ranking of relative positivity.",
-    "outlook": "Historical base rate: how often top-signal stocks rose the next day, and the typical next-day move size. Same figure for all cards - it describes the strategy, not the single stock.",
     "last": "Date of the most recent article collected for this ticker.",
     "articles": "Total number of news articles collected for this ticker across all 5 sources.",
     "sources": "Average number of distinct sources per news-day. Higher = a real, widely-reported event; 1 = a single outlet, likelier noise.",
@@ -54,6 +53,16 @@ def load_prices(ticker, start, end):
         return px
     except Exception:
         return pd.DataFrame()
+
+@st.cache_data
+def load_names():
+    try:
+        return json.load(open("raw_data/names.json", encoding="utf-8"))
+    except Exception:
+        return {}
+
+def event_names(tags):
+    return tags.replace("m_and_a", "M&A").replace("legal_reg", "legal").replace("_", " ").replace(",", ", ")
 
 # 3- score one ticker
 def score_ticker(g, method):
@@ -169,7 +178,7 @@ def show_drivers(ticker, articles, tsig):
         st.markdown(f":red[{r['polarity']:.2f}] [{r['source']}] {title}")
 
 # 8- render grid
-def render_grid(rank_df, signals, articles, n_show, stats):
+def render_grid(rank_df, signals, articles, n_show, stats, numbered=True):
     rows = rank_df.head(n_show).to_dict("records")
     for i in range(0, len(rows), COLS):
         cols = st.columns(COLS)
@@ -178,19 +187,19 @@ def render_grid(rank_df, signals, articles, n_show, stats):
                 tsig = signals[signals["ticker"] == row["ticker"]].sort_values("date")
                 color = "green" if row["score"] > 0 else "red"
                 rank_i = rows.index(row) + 1
-                st.markdown(f"**#{rank_i} · {row['ticker']}**")
-                st.markdown(f"Signal score: :{color}[{row['score']:+.2f}]", help=TIP["score"])
-                lean = "leans up" if row["score"] > 0 else "leans down"
-                if stats and "up_rate" in stats:
-                    st.caption(f"Outlook: {lean} · ~{stats['up_rate']:.0f}% up next day · typ. ±{stats['avg_move']:.1f}%",
-                               help=TIP["outlook"])
+                name = load_names().get(row["ticker"], "")
+                place = f"#{rank_i} · " if numbered else ""
+                st.markdown(f"**{place}{name or row['ticker']}**" + (f" ({row['ticker']})" if name else ""))
+                st.markdown(f"News score: :{color}[{row['score']:+.2f}]", help=TIP["score"])
                 st.caption(f"Last news: {row['last_date']}", help=TIP["last"])
                 st.caption(f"Total articles: {row['total_articles']}", help=TIP["articles"])
-                st.caption(f"Avg sources/day: {row['avg_sources']}", help=TIP["sources"])
-                st.caption(f"Recent events: {row['recent_events']}", help=TIP["events"])
+                st.caption(f"Sources a day: {row['avg_sources']}", help=TIP["sources"])
+                st.caption("Recent events: " + event_names(row["recent_events"]), help=TIP["events"])
                 st.caption(f"Data confidence: {row['conf']}/100 ({row['conf_label']})", help=TIP["confidence"])
-                st.pyplot(pro_chart(row["ticker"], tsig), clear_figure=True)
-                with st.expander("Why this signal? (top driving news)"):
+                fig = pro_chart(row["ticker"], tsig)
+                st.pyplot(fig)
+                plt.close(fig)  # memory
+                with st.expander("Why this score? (the news behind it)"):
                     show_drivers(row["ticker"], articles, tsig)
 
 # 9- load saved backtest stats (instant - no yfinance call)
@@ -210,11 +219,12 @@ def load_momentum():
 
 # final- main
 st.title("News-Driven Equity Signals · S&P 500")
-st.caption("Scores positive/negative news sentiment for ~500 S&P 500 stocks and ranks them: "
-           "the LONG tab by how positive their recent news is, the SHORT tab by how negative.  "
-           "· Esther Kadosh · August 2026")
-
 stats = load_stats()
+st.markdown(f"This app read **{(stats or {}).get('total_articles', 131148):,} news articles** about large American companies. "
+            "Every company gets a score for the tone of its recent news, from **−1** (bad news) to **+1** (good news). "
+            "The score is not a forecast and not investment advice.")
+st.caption("Esther Kadosh · August 2026 · news from January 2024 to 13 August 2026 · "
+           "[How it was built](https://www.estherkadosh.com/projects/markets/news-signals)")
 
 def s_num(key, fmt="{:.2f}", default="n/a"):
     """reads a live number from stats.json, formatted; falls back if missing."""
@@ -240,50 +250,57 @@ articles = load_articles()
 
 # controls (shared across tabs)
 c1, c2, c3, c4, c5 = st.columns([2, 2, 2, 2, 2])
-method = c1.selectbox("Rank by", ["decay-weighted", "7-day mean", "last day"], index=0,
+RANK_BY = {"decay-weighted": "newest news first", "7-day mean": "mean of 7 news days", "last day": "last news day"}
+method = c1.selectbox("Rank by", list(RANK_BY), index=0, format_func=RANK_BY.get,
                       help="How to turn a stock's news history into one score. "
-                           "decay-weighted: recent news counts most (half-life ~3 days). "
-                           "7-day mean: simple average of the last 7 news-days. "
-                           "last day: only the most recent news-day.")
-min_articles = c2.slider("Min articles", 1, 50, 5,
+                           "Newest news first: recent news counts most (half-life about 3 days). "
+                           "Mean of 7 news days: a simple average. "
+                           "Last news day: only the most recent day.")
+min_articles = c2.slider("Minimum articles", 1, 50, 5,
                          help="Hide stocks with fewer than this many total articles. "
                               "Higher = only well-covered names, more reliable signal.")
-min_sources = c3.slider("Min sources/day", 1.0, 5.0, 1.0, 0.5,
+min_sources = c3.slider("Minimum sources a day", 1.0, 5.0, 1.0, 0.5,
                         help="Hide stocks whose news comes from fewer distinct sources per day. "
                              "Higher = only widely-reported stocks, less noise.")  # coverage filter
-n_show = c4.slider("Show per list", 4, 100, 20,
-                   help="How many stocks to display in each of the LONG and SHORT tabs.")
-search = c5.text_input("🔍 Search ticker", "",
-                       help="Type a ticker (e.g. NVDA) to jump straight to its card.").strip().upper()
+n_show = c4.slider("Companies per list", 4, 100, 12,
+                   help="How many companies to show in each list.")
+search = c5.text_input("🔍 Find a company", "", placeholder="Nvidia",
+                       help="Type a name or a ticker (Nvidia or NVDA) and press Enter.").strip()
 
 rank = build_ranking(method, min_articles, min_sources)
 longs = rank[rank["score"] > 0]
 shorts = rank[rank["score"] < 0].sort_values("score")
-st.caption(f"**{len(rank)} tickers** · :green[{len(longs)} long] / :red[{len(shorts)} short]")
+st.caption(f"**{len(rank)} companies** · :green[{len(longs)} with good news] · :red[{len(shorts)} with bad news]")
 
 # search result - show one ticker's card directly if searched
 if search:
-    found = rank[rank["ticker"] == search]
+    found = rank[rank["ticker"] == search.upper()]
+    if found.empty:
+        found = rank[[search.lower() in load_names().get(t, "").lower() for t in rank["ticker"]]]
     if len(found):
         st.divider()
         st.subheader(f"🔍 Search result: {search}")
-        render_grid(found, signals, articles, 1, stats)
+        render_grid(found, signals, articles, COLS, stats, numbered=False)
         st.divider()
     else:
         st.warning(f"'{search}' not found in current ranking (check spelling, or lower the Min filters).")
 
-# tabs: Long | Short | About
-tab_long, tab_short, tab_about = st.tabs(["🟢 LONG", "🔴 SHORT", "ℹ️ About & methodology"])
+# tabs: good news | bad news | how it works
+tab_long, tab_short, tab_about = st.tabs(["🟢 Good news", "🔴 Bad news", "ℹ️ How it works"])
 
 with tab_long:
-    st.header(":green[LONG: most positive recent news]")
+    st.header(":green[Best recent news]")
     render_grid(longs, signals, articles, n_show, stats)
 
 with tab_short:
-    st.header(":red[SHORT: most negative recent news]")
+    st.header(":red[Worst recent news]")
     render_grid(shorts, signals, articles, n_show, stats)
 
 with tab_about:
+    st.markdown("**The score.** A language model (Qwen3-4B) reads every article and scores it from −1 to +1. The scores of one "
+                "company become one number, in which newer news counts more. The ranking sorts the companies by that number.")
+    st.markdown("**The test.** Every trading day, buy the fifth of companies with the best news and sell the fifth with the "
+                "worst. The table below shows why the good-looking result is not a way to earn money.")
     # live headline metrics (auto from stats.json)
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Backtest t-stat", t_all, help="Close-to-close long-short t-stat, before costs. See the timing table below before reading anything into it.")
@@ -295,14 +312,14 @@ with tab_about:
     with st.expander("📖 what each field means", expanded=True):
         st.markdown(f"""
 <small>
-- **Signal score** — {TIP['score']}
-- **Outlook** — {TIP['outlook']}
+
+- **News score** — {TIP['score']}
 - **Total articles** — {TIP['articles']}
-- **Avg sources/day** — {TIP['sources']}
+- **Sources a day** — {TIP['sources']}
 - **Recent events** — {TIP['events']}
 - **Data confidence** — {TIP['confidence']}
 - **Chart** — white line is price; green/red bars are daily news sentiment above/below zero.
-- **Why this signal?** — the actual headlines that drove the score, with source and link.
+- **Why this score?** — the actual headlines that drove the score, with source and link.
 </small>
 """, unsafe_allow_html=True)
 
@@ -311,7 +328,7 @@ with tab_about:
     labels = {"close_to_close": "Close of news day to next close (the original test)",
               "overnight": "Close of news day to next open", "next_day_open": "Next open to next close",
               "lag_one_day": "One day later, close to close"}
-    st.table(pd.DataFrame([{"Trade": labels[k], "mean per day (bp)": v["mean_bp"], "t-stat": v["t"], "hit %": v["hit"]}
+    st.table(pd.DataFrame([{"Trade": labels[k], "average per day": f"{v['mean_bp'] / 100:+.2f}%", "t-stat": f"{v['t']:.2f}", "days with a gain": f"{v['hit']:.1f}%"}
                            for k, v in (stats or {}).get("timing", {}).items()]))
     st.warning("Articles carry a date but no clock time. News published after the close is in the signal, and the "
                "overnight move already reflects it. From the next open, the first trade that surely comes after the "
@@ -321,6 +338,7 @@ with tab_about:
     with st.expander("⚠ limitations — read before trusting any signal"):
         st.markdown(f"""
 <small>
+
 **Data.** {total_art} articles collected from 5 sources (SEC EDGAR, Finviz, StockAnalysis,
 Yahoo, NASDAQ). Of these, {nonzero_art} carry non-neutral sentiment; the backtest uses
 {ticker_days} ticker-days with ≥2 articles.
@@ -331,7 +349,7 @@ and *confidence weighting* (days with more agreeing sources count more). The raw
 (t-stat ≈ {t_raw}) rises to {t_all} after all three layers.
 
 **Sentiment model errors.** The LLM occasionally misreads ambiguous or sarcastic headlines,
-though far less than a small model. Every score still traces to a specific article (see "Why this signal?").
+though far less than a small model. Every score still traces to a specific article (see "Why this score?").
 
 **Confidence is not statistical significance.** The card confidence reflects data volume and
 consistency, not a p-value. *Example:* a ticker with few articles can still show a strong score.
@@ -349,8 +367,8 @@ SPCX added manually (both newly index-eligible in 2026); prices via Yahoo Financ
 NYSE and NASDAQ listings; mid-year index changes aren't tracked.
 
 **Newly-listed stocks.** A ticker appears once it has enough articles, but its price line needs
-at least two trading days to draw. *Example:* SPCX (SpaceX) began trading 12 Jun 2026 — only one
-trading day so far — so it shows sentiment but no price line yet, and is far too short to backtest.
+at least two trading days to draw. *Example:* SPCX (SpaceX) began trading on
+12 June 2026, so its price history is far too short to backtest.
 
 **Not investment advice.**
 </small>
@@ -360,8 +378,8 @@ trading day so far — so it shows sentiment but no price line yet, and is far t
     with st.expander("🔬 methodology — how the signal was built & tested"):
         st.markdown(f"""
 <small>
-**Two NLP layers.** Qwen3-4B sentiment (LLM scoring each article on a −1..+1 price-impact scale)
-+ a rule-based
+
+**Two NLP layers.** Qwen3-4B sentiment (LLM scoring each article on a −1..+1 price-impact scale) and a rule-based
 event classifier (8 types: earnings, guidance, M&A, capital return, executive, legal, analyst, product).
 
 **Weighting, built in layers (each raised the backtest t-stat):**
@@ -394,10 +412,10 @@ t-stat ≈ {t_high}; thinly-covered ones ≈ {t_low}. The two groups were not te
 </small>
 """, unsafe_allow_html=True)
 
-    # momentum thesis panel
+    # momentum panel
     mom = load_momentum()
     if mom:
-        with st.expander("📈 bonus thesis — news sentiment as a momentum filter"):
+        with st.expander("📈 bonus — news tone as a momentum filter"):
             mrows = ""
             for lb in ["5", "21", "63"]:
                 m = mom.get(lb, {})
@@ -405,6 +423,7 @@ t-stat ≈ {t_high}; thinly-covered ones ≈ {t_low}. The two groups were not te
                           f"**{m.get('blend', 0):+.2f}** |\n")
             st.markdown(f"""
 <small>
+
 Momentum alone (buy recent winners, short recent losers) scores below zero on these days. Adding news
 sentiment, as a filter or as half of the rank, raises the t-stat at every lookback. None of the nine
 values reaches 1, so this is a direction and not a result. Same close-to-close timing as above.
